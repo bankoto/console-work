@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { HttpError } from './access.mjs';
 
-const reportFile = 'report-admin-v12-20261113.enc';
-const context = 'MTT-Aug-Oct-2026-report-admin-v12';
-export const reportVersion = 'mtt-admin-v12-20261113';
+const reportFile = 'report-admin-v13-20261204.enc';
+const context = 'MTT-Aug-Nov-2026-report-admin-v13';
+export const reportVersion = 'mtt-admin-v13-20261204';
 let reportMetadata;
 export async function getReportMetadata(sealedKey) {
   if (!reportMetadata) {
@@ -26,6 +26,9 @@ export const downloads = {
   'MTT_Innovations_October_2026_Management_Report.pdf': ['october-management-report-v12-20261113.pdf.enc','MTT-Oct-2026-management-report-pdf-admin-v12','application/pdf'],
   'MTT_Innovations_October_2026_Management_Report.docx': ['october-management-report-v12-20261113.docx.enc','MTT-Oct-2026-management-report-docx-admin-v12','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
   'MTT_Innovations_October_2026_Financial_Report.xlsx': ['october-accounts-v12-20261113.xlsx.enc','MTT-Oct-2026-accounts-xlsx-admin-v12','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  'MTT_Innovations_November_2026_Management_Report.pdf': ['november-management-report-v13-20261204.pdf.enc','MTT-Nov-2026-management-report-pdf-admin-v13','application/pdf'],
+  'MTT_Innovations_November_2026_Management_Report.docx': ['november-management-report-v13-20261204.docx.enc','MTT-Nov-2026-management-report-docx-admin-v13','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  'MTT_Innovations_November_2026_Financial_Report.xlsx': ['november-accounts-v13-20261204.xlsx.enc','MTT-Nov-2026-accounts-xlsx-admin-v13','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
 };
 function wrappingKey() { return createHash('sha256').update(process.env.BETTER_AUTH_SECRET).digest(); }
 export function sealKey(key) {
