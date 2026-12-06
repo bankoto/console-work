@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { getServices } from './auth.mjs';
 import { assertAdmin, canAccess, HttpError, modules, specialties, validateMember } from './access.mjs';
-import { connectReport, decryptAsset, downloads, getReport, unsealKey } from './reports.mjs';
+import { connectReport, decryptAsset, downloads, getReport, getReportMetadata, unsealKey } from './reports.mjs';
+import { canViewReportInsights, makeInsight } from './report-insights.mjs';
 import { formationRoute } from './formation.mjs';
 import { effectiveAssignments, managerIdOf, myTeam, readTeam, validateClientTeam } from './management.mjs';
 import { reportNotesRoute } from './report-notes.mjs';
@@ -170,16 +171,21 @@ export function createHandler(services = getServices) {
         await pool.query('UPDATE console_clients SET report_key=$1 WHERE id=$2',[key,'mtt']);
         await audit(pool,user.id,'report_connected','mtt');return json(res,200,{ok:true});
       }
-      if ((path === '/api/console/report' || path === '/api/console/download') && req.method === 'GET') {
+      if ((path === '/api/console/report' || path === '/api/console/download' || path === '/api/console/report-insights') && req.method === 'GET') {
         const clientId=url.searchParams.get('clientId');
         if(!canAccess(user,assignments,clientId,'accounting')) throw new HttpError(403,'This accounting client is not assigned to you.');
         const client=(await pool.query('SELECT report_key FROM console_clients WHERE id=$1',[clientId])).rows[0];
         if(!client||clientId!=='mtt') throw new HttpError(404,'No accounting report has been added for this client.');
         if(!client.report_key) throw new HttpError(409,'An administrator needs to connect this report first.');
+        if(path.endsWith('/report-insights')) {
+          if(!canViewReportInsights(user,member,assignments,clientId)) throw new HttpError(403,'You do not have access to accounting insights.');
+          const metadata=await getReportMetadata(client.report_key);
+          return json(res,200,makeInsight(metadata,url.searchParams.get('period'),url.searchParams.get('sheet'),url.searchParams.get('line')));
+        }
         if(path.endsWith('/report')) {
           res.setHeader('Content-Type','text/html; charset=utf-8');
           res.setHeader('Content-Security-Policy',"frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
-          res.end(await getReport(client.report_key));return;
+          res.end(await getReport(client.report_key,{canSeeInsights:canViewReportInsights(user,member,assignments,clientId)}));return;
         }
         const name=url.searchParams.get('name'), file=downloads[name];
         if(!file) throw new HttpError(404,'File not found.');

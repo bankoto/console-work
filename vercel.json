@@ -18,7 +18,7 @@
       "destination": "/console/index.html"
     },
     {
-      "source": "/console/((?!app\\.js|styles\\.css|formation\\.css|report-notes\\.js|report-notes\\.css).*)",
+      "source": "/console/((?!app\\.js|styles\\.css|formation\\.css|report-notes\\.js|report-notes\\.css|report-insights\\.js).*)",
       "destination": "/console/index.html"
     }
   ],

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes }
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { HttpError } from './access.mjs';
+import { augmentReport } from './report-insights.mjs';
 
 const reportFile = 'report-admin-v13-20261204.enc';
 const context = 'MTT-Aug-Nov-2026-report-admin-v13';
@@ -12,7 +13,7 @@ export async function getReportMetadata(sealedKey) {
     const html = (await decryptAsset(reportFile, context, unsealKey(sealedKey))).toString('utf8');
     const data = html.match(/<script id="period-data" type="application\/json">([\s\S]*?)<\/script>/);
     if (!data) throw new Error('Report context unavailable');
-    reportMetadata = { version: reportVersion, periods: JSON.parse(data[1]) };
+    reportMetadata = { version: reportVersion, periods: augmentReport(JSON.parse(data[1])) };
   }
   return reportMetadata;
 }
@@ -55,9 +56,17 @@ export async function connectReport(password) {
   }
   throw new HttpError(400, 'The existing admin report password does not match.');
 }
-export async function getReport(sealedKey) {
+export async function getReport(sealedKey, { canSeeInsights = false } = {}) {
   if (!sealedKey) throw new HttpError(409, 'An administrator needs to connect this report using its existing admin report password.');
   let html = (await decryptAsset(reportFile, context, unsealKey(sealedKey))).toString('utf8');
+  const metadata = await getReportMetadata(sealedKey);
+  const payload = JSON.stringify(metadata.periods).replace(/</g, '\\u003c');
+  const payloadPattern = /(<script id="period-data" type="application\/json">)[\s\S]*?(<\/script>)/;
+  if (!payloadPattern.test(html)) throw new Error('Report context unavailable');
+  html = html.replace(payloadPattern, (_, start, end) => start + payload + end);
+  // Blank statement amounts are not the same as zero, including in the drill-down.
+  html = html.replace("document.getElementById('drill-statement').textContent=statementMoney(detail.statementAmount)", "document.getElementById('drill-statement').textContent=detail.missingAmount?'—':statementMoney(detail.statementAmount)");
+  html = html.replace("document.getElementById('drill-difference').textContent=statementMoney(detail.difference)", "document.getElementById('drill-difference').textContent=detail.missingAmount?'—':statementMoney(detail.difference)");
   html = html.replace(/<base\b[^>]*>/gi, '');
   html = html.replace('</head>', '<base href="/api/console/report/"><meta name="robots" content="noindex,nofollow,noarchive"></head>');
   // Only known downloads are rewritten; arbitrary paths never reach the filesystem.
@@ -77,7 +86,7 @@ export async function getReport(sealedKey) {
         return true;
       }
     };
-  </script><link rel="stylesheet" href="/console/report-notes.css"><script src="/console/report-notes.js" defer></script>`;
+  </script><link rel="stylesheet" href="/console/report-notes.css"><script src="/console/report-notes.js" defer></script>${canSeeInsights ? '<script src="/console/report-insights.js" defer></script>' : ''}`;
   html = html.replace('</body>', bridge + '</body>');
   return html;
 }
