@@ -87,6 +87,7 @@
     activeKey = lookup; request?.abort(); request = new AbortController();
     host.hidden = false; host.replaceChildren(element('h3','Accounting insights'), element('p','Loading the source and calculation…'));
     const params = new URLSearchParams({clientId:bridge.clientId,period:state.period,sheet:state.sheet,line:state.drillKey});
+    const revision = new URL(location.href).searchParams.get('revision'); if (revision) params.set('revision', revision);
     try {
       const response = await fetch(`/api/console/report-insights?${params}`, {credentials:'same-origin',cache:'no-store',signal:request.signal});
       if (!response.ok) throw new Error('Insight details are unavailable. The transaction table remains available.');

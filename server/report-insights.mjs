@@ -180,7 +180,7 @@ export function augmentReport(periods) {
   return periods;
 }
 
-function warningText(period, sheet, label, tx, amount) {
+function warningText(period, sheet, label, tx, amount, revised = false) {
   const normalized = key(label), notices = [];
   const has = code => tx.some(item => item.accountCode === code);
   if (has('1020')) notices.push('The ₦100,000 savings balance is carried forward; a savings-account statement was not supplied for confirmation.');
@@ -190,7 +190,7 @@ function warningText(period, sheet, label, tx, amount) {
   if (has('1120')) notices.push('Confirm the related-party receivable, its underlying support and recovery.');
   if (has('2210')) notices.push('Receipt differences require customer-level allocation; a difference is not automatically additional revenue.');
   if (has('3010')) notices.push('Share capital is based on management information and does not imply a cash receipt during this month.');
-  if (period === '2026-11') {
+  if (period === '2026-11' && !revised) {
     if (sheet === 'Profit or Loss' || (sheet === 'Cash Flows' && /operating|direct|payment/i.test(label))) notices.push('The supplied November expense pages were blank; classifications use available bank narrations, payroll and PAYE records and require supporting invoices where necessary.');
     if (/revenue|sales|receipt variance|total assets|total liabilities|operating activities|net increase|cash equivalents|cash and bank/i.test(label)) notices.push('The existing November allocation links a ₦199,900 bank receipt dated 2 November to a ₦99,850 sale dated 19 November, with ₦100,050 in receipt variance. The match and allocation require confirmation.');
     if (has('2190') || /related.party funding|financing activities/i.test(label)) notices.push('The November receipt was described as a loan in the bookkeeper schedule. The ₦330,000 payment narration combines “loan refund and report fee”; the counterparty, funding terms and repayment split require confirmation.');
@@ -201,6 +201,11 @@ function warningText(period, sheet, label, tx, amount) {
     if (sheet === 'Profit or Loss' && /^(total revenue|ndt testing services|pit and other services)$/i.test(label)) notices.push('The November sales schedule totals ₦9,068,600. The accounts exclude a ₦124,000 brought-forward line and a ₦599,850 line described as a loan, leaving ₦8,344,750 recorded as current-month revenue.');
     if (has('2190') || /related.party funding|financing activities/i.test(label)) notices.push('The November bank receipt was ₦599,900, of which ₦599,850 was posted as funding and ₦50 to receipt variance. The recorded ₦330,000 repayment leaves a ₦269,850 payable; the cash-flow funding movement is ₦269,900.');
   }
+  if (period === '2026-11' && revised) {
+    if (/revenue|sales|receipt variance|total assets|total liabilities|operating activities|net increase|cash equivalents|cash and bank/i.test(label)) notices.push('The original November allocation linked a ₦199,900 bank receipt dated 2 November to a ₦99,850 sale dated 19 November, with ₦100,050 recorded in receipt variance. Review that match alongside any subsequent corrections.');
+    if (has('2190') || /related.party funding|financing activities/i.test(label)) notices.push('The original November receipt was described as a loan. The ₦330,000 payment narration combines loan refund and report fee; review the counterparty, terms and allocation alongside any subsequent corrections.');
+  }
+  if (revised && tx.some(item => /approved (accounting )?correction/i.test(String(item.source || '')))) notices.push('This line includes an approved correcting journal. Review the linked journal and evidence for the reason and original classification.');
   if (normalized === 'income tax expense' && (amount === null || amount === 0)) notices.push('No monthly income-tax expense was recorded in these management accounts. This is not confirmation that the annual tax liability is zero.');
   if (!tx.length && /suspense|receivable|variance|clearing/.test(normalized)) notices.push('The absence of mapped entries in this view does not confirm that supporting documents or reconciliations exist.');
   return [...new Set(notices)];
@@ -230,7 +235,7 @@ export function makeInsight(metadata, periodKey, sheet, label) {
   else if (amount === 0) status = 'The reported amount is zero. No supporting transactions are listed for this line in the current mapping.';
   else status = `The reported amount is ${signed(amount)}.`;
   const rows = period.sheets[sheet].rows || [], row = rows.find(r => r[0] === label), description = sheet === 'Financial Position' ? row?.[3] : sheet === 'Cash Flows' ? row?.[2] : null;
-  const notices = warningText(periodKey, sheet, label, tx, amount);
+  const notices = warningText(periodKey, sheet, label, tx, amount, Boolean(period.accountingCorrectionImpact));
   if (amount !== null && Math.abs(difference) >= .005 && !detail.bridge?.length) notices.push(`The listed journal movements differ from the statement by ${signed(difference)}. Review the mapping; this explanation does not change the accounts.`);
   if (amount === null && tx.length) notices.push('Transactions exist despite the blank statement amount; review the statement presentation.');
   const bankPages = new Map();

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { assertAdmin, canAccess, canEdit, HttpError } from './access.mjs';
 import { getReportMetadata } from './reports.mjs';
+import { currentRevision, metadataForRevision } from './accounting-store.mjs';
 import { commentId, commentListOptions, validateComment } from './report-notes-domain.mjs';
 
 const fields = `n.id,n.client_id AS "clientId",c.name AS "clientName",n.author_id AS "authorId",COALESCE(u.name,n.author_name) AS "authorName",n.author_kind AS "authorKind",n.body,n.anchor,n.resolved,n.created_at AS "createdAt",n.resolved_at AS "resolvedAt",reviewer.name AS "resolvedBy"`;
@@ -29,6 +30,7 @@ async function list(pool, url, clientId = null) {
 }
 export async function reportNotesRoute({ path, req, res, url, pool, user, member, assignments, bodyOf, json }) {
   if (!['/api/console/report-comments', '/api/console/report-feedback'].includes(path)) return false;
+  if(user.role==='client')throw new HttpError(403,'Internal accounting feedback is available only to the authorised accounting team.');
   if (path.endsWith('/report-feedback') && req.method === 'GET') {
     assertAdmin(user); json(res, 200, await list(pool, url, url.searchParams.get('clientId') || null)); return true;
   }
@@ -40,7 +42,8 @@ export async function reportNotesRoute({ path, req, res, url, pool, user, member
   }
   if (path.endsWith('/report-comments') && req.method === 'POST') {
     const body = await bodyOf(req), client = await clientAccess(pool, user, assignments, body?.clientId, true);
-    const data = validateComment(body, await getReportMetadata(client.report_key)), id = randomUUID();
+    const revision=await currentRevision(pool), metadata=revision?await metadataForRevision(pool,client.report_key,revision):await getReportMetadata(client.report_key);
+    const data = validateComment(body, metadata), id = randomUUID();
     await transaction(pool, async db => {
       await db.query('INSERT INTO console_report_comments(id,client_id,author_id,author_name,author_kind,body,anchor) VALUES($1,$2,$3,$4,$5,$6,$7)', [id, client.id, user.id, user.name, user.role === 'admin' ? 'Administrator' : member.kind === 'consultant' ? 'Consultant' : 'Employee', data.body, JSON.stringify(data.anchor)]);
       await db.query('INSERT INTO console_audit(actor_id,action,target_id) VALUES($1,$2,$3)', [user.id, 'report_comment_added', id]);

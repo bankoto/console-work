@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {suggestCorrection} from '../server/accounting-ai.mjs';
+
+test('AI suggestions redact long identifiers and leave uncertain classifications for a person to choose',async()=>{
+  const previous=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='synthetic-test-key';let sent;
+  try{const result=await suggestCorrection({feedback:'This synthetic transaction 123456789012 needs more evidence.',source:{date:'2026-11-01',accountCode:'1190',accountName:'Suspense',debit:100,credit:0,narration:'Example 999999999999 payment'},accounts:[{code:'1190',name:'Suspense'},{code:'6050',name:'Fuel'}]},{generate:async args=>{sent=args;return {output:{summary:'Purpose unclear',needsMoreInfo:true,questions:['What was purchased?'],splits:[{accountCode:'6050',amount:100}],narration:'Example'}};}});assert.deepEqual(result.splits,[]);assert.equal(result.needsMoreInfo,true);assert.doesNotMatch(sent.prompt,/123456789012|999999999999/);assert.match(sent.prompt,/identifier removed/);assert.equal(sent.providerOptions.openai.store,false);}finally{if(previous===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=previous;}
+});

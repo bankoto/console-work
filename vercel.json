@@ -6,6 +6,10 @@
     "api/console.js": {
       "includeFiles": "clients/mtt/**",
       "maxDuration": 30
+    },
+    "api/accounting-publish.js": {
+      "maxDuration": 60,
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "mtt-accounting-publish", "retryAfterSeconds": 30 }]
     }
   },
   "rewrites": [
@@ -18,7 +22,7 @@
       "destination": "/console/index.html"
     },
     {
-      "source": "/console/((?!app\\.js|styles\\.css|formation\\.css|report-notes\\.js|report-notes\\.css|report-insights\\.js).*)",
+      "source": "/console/((?!app\\.js|styles\\.css|formation\\.css|report-notes\\.js|report-notes\\.css|report-insights\\.js|report-corrections\\.js|report-corrections\\.css).*)",
       "destination": "/console/index.html"
     }
   ],

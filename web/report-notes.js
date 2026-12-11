@@ -33,14 +33,14 @@ function startNotes() {
   }
   function renderList() {
     $('#bn-count').textContent = counts.open; $('#bn-summary').textContent = `${counts.open} open · ${counts.total} saved for this client`;
-    $('#bn-list').innerHTML = comments.length ? comments.map(note => `<article class="bn-note ${note.id === active ? 'bn-active' : ''} ${note.resolved ? 'bn-resolved' : ''}" data-note="${note.id}"><div class="bn-note-meta"><strong>${esc(note.authorName)}</strong><span>${esc(note.authorKind)} · ${date(note.createdAt)}</span></div><button type="button" class="bn-jump" data-jump="${note.id}"><span>${esc(period(note.anchor.period))} · ${esc(note.anchor.sheet)}</span><blockquote>${esc(note.anchor.quote || note.anchor.targetText || 'Selected report area')}</blockquote><small>↗ Go to referenced area</small></button><p class="bn-note-body">${esc(note.body)}</p><div class="bn-note-footer"><span>${note.resolved ? '✓ Resolved' : 'Open comment'}</span>${canResolve ? `<button type="button" data-resolve="${note.id}" data-resolved="${!note.resolved}">${note.resolved ? 'Reopen' : 'Mark resolved'}</button>` : ''}</div></article>`).join('') : `<div class="bn-empty"><strong>${$('#bn-filter').value === 'all' ? 'No comments yet' : 'No matching comments'}</strong><p>${canComment ? 'Annotate any report area or select text to leave feedback. Your comments are saved for the administrator to review.' : 'Comments from this client’s assigned team will appear here.'}</p></div>`;
+    $('#bn-list').innerHTML = comments.length ? comments.map(note => `<article class="bn-note ${note.id === active ? 'bn-active' : ''} ${note.resolved ? 'bn-resolved' : ''}" data-note="${note.id}"><div class="bn-note-meta"><strong>${esc(note.authorName)}</strong><span>${esc(note.authorKind)} · ${date(note.createdAt)}</span></div><button type="button" class="bn-jump" data-jump="${note.id}"><span>${esc(period(note.anchor.period))} · ${esc(note.anchor.sheet)}</span><blockquote>${esc(note.anchor.quote || note.anchor.targetText || 'Selected report area')}</blockquote><small>↗ Go to referenced area</small></button><p class="bn-note-body">${esc(note.body)}</p><div class="bn-note-footer"><span>${note.resolved ? '✓ Resolved' : 'Open comment'}</span>${window.mttCorrections ? `<button type="button" data-propose="${note.id}">Propose correction</button>` : ''}${canResolve ? `<button type="button" data-resolve="${note.id}" data-resolved="${!note.resolved}">${note.resolved ? 'Reopen' : 'Mark resolved'}</button>` : ''}</div></article>`).join('') : `<div class="bn-empty"><strong>${$('#bn-filter').value === 'all' ? 'No comments yet' : 'No matching comments'}</strong><p>${canComment ? 'Annotate any report area or select text to leave feedback. Your comments are saved for the administrator to review.' : 'Comments from this client’s assigned team will appear here.'}</p></div>`;
     $('#bn-more').hidden = !next;
   }
   async function load(append = false) {
     if (loading) return; loading = true; $('#bn-refresh').disabled = true; $('#bn-filter').disabled = true; $('#bn-more').disabled = true;
     try {
       const query = new URLSearchParams({ clientId: bridge.clientId, status: $('#bn-filter').value }); if (append && next) query.set('before', next); if (focusId) query.set('commentId', focusId);
-      const result = await api('report-comments?' + query); canComment = result.canComment; canResolve = result.canResolve; counts = result.counts; next = result.next;
+      const result = await api('report-comments?' + query); canComment = result.canComment && !bridge.archived; canResolve = result.canResolve; counts = result.counts; next = result.next;
       comments = append ? [...comments, ...result.comments.filter(c => !comments.some(old => old.id === c.id))] : result.comments;
       if (result.focusComment && !comments.some(c => c.id === result.focusComment.id)) comments.unshift(result.focusComment);
       ui.querySelectorAll('.bn-annotate').forEach(el => { el.hidden = !canComment; }); $('#bn-section').hidden = !canComment;
@@ -59,7 +59,7 @@ function startNotes() {
   function highlight(element) { target = element; if (!element) { positionHighlight(); return; } element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1'); element.focus({ preventScroll: true }); positionHighlight(); }
   function jump(note) {
     cancelPicking(); draft = null; $('#bn-composer').replaceChildren(); active = note.id;
-    const restored = bridge.restore(note.anchor), element = restored && note.anchor.reportVersion === bridge.version ? locateAnchor(note.anchor) : null;
+    const restored = bridge.restore(note.anchor), element = restored ? (locateAnchor(note.anchor) || (note.anchor.drillKey ? document.querySelector('#drill-title') : null)) : null;
     if (innerWidth < 1200) openPanel(false); else openPanel(); renderList();
     highlight(element); const url = new URL(location.href); url.searchParams.set('comment', note.id); history.replaceState({}, '', url);
     if (!element) { openPanel(); message('The referenced area has changed or is unavailable. The original report excerpt is preserved below.', true); }
@@ -94,6 +94,8 @@ function startNotes() {
     if (event.target.closest('#bn-refresh')) load();
     if (event.target.closest('#bn-more')) load(true);
     const id = event.target.closest('[data-jump]')?.dataset.jump; if (id) { if (draft && $('#bn-body')?.value.trim() && !confirm('Discard the unsaved comment and open this reference?')) return; jump(comments.find(c => c.id === id)); }
+    const propose = event.target.closest('[data-propose]')?.dataset.propose;
+    if (propose) { const note=comments.find(c=>c.id===propose); if(note) window.mttCorrections?.open({commentId:note.id,feedback:note.body,period:note.anchor.period,query:note.anchor.drillSearch || ''}); }
     const review = event.target.closest('[data-resolve]');
     if (review) { review.disabled = true; try { await api('report-comments', { id: review.dataset.resolve, resolved: review.dataset.resolved === 'true' }, 'PATCH'); await load(); message(review.dataset.resolved === 'true' ? 'Comment marked resolved.' : 'Comment reopened.'); } catch (error) { message(error.message, true); review.disabled = false; } }
   });

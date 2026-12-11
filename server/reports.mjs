@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { HttpError } from './access.mjs';
 import { augmentReport } from './report-insights.mjs';
+import { clientPeriods } from './report-client.mjs';
 
 const reportFile = 'report-admin-v13-20261204.enc';
 const context = 'MTT-Aug-Nov-2026-report-admin-v13';
@@ -16,6 +17,9 @@ export async function getReportMetadata(sealedKey) {
     reportMetadata = { version: reportVersion, periods: augmentReport(JSON.parse(data[1])) };
   }
   return reportMetadata;
+}
+export async function getReportTemplate(sealedKey) {
+  return (await decryptAsset(reportFile, context, unsealKey(sealedKey))).toString('utf8');
 }
 export const downloads = {
   'MTT_Innovations_August_2026_Management_Report.pdf': ['august-management-report-v10-20261010.pdf.enc','MTT-Aug-2026-management-report-pdf-admin-v10','application/pdf'],
@@ -56,25 +60,34 @@ export async function connectReport(password) {
   }
   throw new HttpError(400, 'The existing admin report password does not match.');
 }
-export async function getReport(sealedKey, { canSeeInsights = false } = {}) {
+export async function getReport(sealedKey, { canSeeInsights = false, canPropose = false, clientView = false, metadata = null, template = null, archiveRevision = null } = {}) {
   if (!sealedKey) throw new HttpError(409, 'An administrator needs to connect this report using its existing admin report password.');
-  let html = (await decryptAsset(reportFile, context, unsealKey(sealedKey))).toString('utf8');
-  const metadata = await getReportMetadata(sealedKey);
-  const payload = JSON.stringify(metadata.periods).replace(/</g, '\\u003c');
+  let html = template ?? await getReportTemplate(sealedKey);
+  metadata ??= await getReportMetadata(sealedKey);
+  const payload = JSON.stringify(clientView?clientPeriods(metadata.periods):metadata.periods).replace(/</g, '\\u003c');
   const payloadPattern = /(<script id="period-data" type="application\/json">)[\s\S]*?(<\/script>)/;
   if (!payloadPattern.test(html)) throw new Error('Report context unavailable');
   html = html.replace(payloadPattern, (_, start, end) => start + payload + end);
+  if(clientView){
+    // The business-report tab is otherwise hard-coded as visible regardless of
+    // which sheets are in the payload; suppress both it and its hidden content.
+    for(const marker of ["name==='Overview'||name==='Management Report'||Boolean(sheets[name])",'renderOverview();renderBusinessReport()','function select(name){closeDrill();'])if(!html.includes(marker))throw new Error('Client report access controls could not be applied to this template.');
+    html=html.replace("name==='Overview'||name==='Management Report'||Boolean(sheets[name])","name==='Overview'||Boolean(sheets[name])");
+    html=html.replace('renderOverview();renderBusinessReport()','renderOverview()');
+    html=html.replace('function select(name){closeDrill();',"function select(name){if(name==='Management Report')return;closeDrill();");
+  }
   // Blank statement amounts are not the same as zero, including in the drill-down.
   html = html.replace("document.getElementById('drill-statement').textContent=statementMoney(detail.statementAmount)", "document.getElementById('drill-statement').textContent=detail.missingAmount?'—':statementMoney(detail.statementAmount)");
   html = html.replace("document.getElementById('drill-difference').textContent=statementMoney(detail.difference)", "document.getElementById('drill-difference').textContent=detail.missingAmount?'—':statementMoney(detail.difference)");
   html = html.replace(/<base\b[^>]*>/gi, '');
   html = html.replace('</head>', '<base href="/api/console/report/"><meta name="robots" content="noindex,nofollow,noarchive"></head>');
   // Only known downloads are rewritten; arbitrary paths never reach the filesystem.
-  for (const name of Object.keys(downloads)) html = html.replaceAll(name, `/api/console/download?clientId=mtt&name=${encodeURIComponent(name)}`);
+  for (const name of Object.keys(downloads)) html = html.replaceAll(name, `/api/console/download?clientId=mtt&name=${encodeURIComponent(name)}${archiveRevision ? `&revision=${encodeURIComponent(archiveRevision)}` : ''}`);
   const bridge = `<script>
     window.bankotoReport = {
-      clientId: 'mtt', version: '${reportVersion}',
+      clientId: 'mtt', version: ${JSON.stringify(metadata.version).replace(/</g,'\\u003c')}, archived: ${archiveRevision ? 'true' : 'false'},
       state: () => ({period:selectedPeriod,sheet:current,page,search:query,drillKey:activeDrill?document.getElementById('drill-title').textContent:'',drillSearch:activeDrill?document.getElementById('drill-search').value:''}),
+      transactionRows: () => {const q=document.getElementById('drill-search').value.trim().toLowerCase(),rows=activeDrill?.transactions||[];return q?rows.filter(item=>Object.values(item).some(v=>String(v??'').toLowerCase().includes(q))):rows;},
       restore: state => {
         if(!Object.hasOwn(periodData,state.period))return false;
         const next=periodData[state.period];
@@ -86,7 +99,7 @@ export async function getReport(sealedKey, { canSeeInsights = false } = {}) {
         return true;
       }
     };
-  </script><link rel="stylesheet" href="/console/report-notes.css"><script src="/console/report-notes.js" defer></script>${canSeeInsights ? '<script src="/console/report-insights.js" defer></script>' : ''}`;
+  </script>${clientView?'':'<link rel="stylesheet" href="/console/report-notes.css"><script src="/console/report-notes.js" defer></script>'}${canSeeInsights&&!clientView ? '<script src="/console/report-insights.js" defer></script>' : ''}${canPropose&&!clientView ? '<link rel="stylesheet" href="/console/report-corrections.css"><script src="/console/report-corrections.js" defer></script>' : ''}`;
   html = html.replace('</body>', bridge + '</body>');
   return html;
 }

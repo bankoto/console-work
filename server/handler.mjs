@@ -7,6 +7,10 @@ import { canViewReportInsights, makeInsight } from './report-insights.mjs';
 import { formationRoute } from './formation.mjs';
 import { effectiveAssignments, managerIdOf, myTeam, readTeam, validateClientTeam } from './management.mjs';
 import { reportNotesRoute } from './report-notes.mjs';
+import { accountingActionsRoute } from './accounting-actions.mjs';
+import { canProposeCorrection } from './accounting-domain.mjs';
+import { currentRevision, metadataForRevision, readRevisionAsset, templateForRevision } from './accounting-store.mjs';
+import { clientWorkbook } from './report-client.mjs';
 
 const authPaths = new Set(['/sign-in/email', '/sign-out', '/get-session', '/ok']);
 export const temporaryPassword = () => `Bk!${randomBytes(18).toString('base64url')}9a`;
@@ -81,6 +85,7 @@ export function createHandler(services = getServices) {
       if (member.must_change_password) throw new HttpError(428,'Change your temporary password to continue.');
       const assignments=await assignmentsFor(pool,user.id);
       if(await reportNotesRoute({path,req,res,url,pool,user,member,assignments,bodyOf,json})) return;
+      if(await accountingActionsRoute({path,req,res,url,pool,user,member,assignments,bodyOf,json})) return;
       if(await formationRoute({path,req,res,url,pool,user,assignments,bodyOf,json})) return;
       if (path === '/api/console/workspace' && req.method === 'GET') {
         const clients = user.role === 'admin'
@@ -177,20 +182,24 @@ export function createHandler(services = getServices) {
         const client=(await pool.query('SELECT report_key FROM console_clients WHERE id=$1',[clientId])).rows[0];
         if(!client||clientId!=='mtt') throw new HttpError(404,'No accounting report has been added for this client.');
         if(!client.report_key) throw new HttpError(409,'An administrator needs to connect this report first.');
+        const requestedRevision=url.searchParams.get('revision');
+        if(requestedRevision&&!canProposeCorrection(user,member,assignments,clientId))throw new HttpError(403,'Archived report versions are available only to the authorised accounting team.');
+        const revision=await currentRevision(pool,requestedRevision);
+        const metadata=revision?await metadataForRevision(pool,client.report_key,revision):await getReportMetadata(client.report_key);
         if(path.endsWith('/report-insights')) {
           if(!canViewReportInsights(user,member,assignments,clientId)) throw new HttpError(403,'You do not have access to accounting insights.');
-          const metadata=await getReportMetadata(client.report_key);
           return json(res,200,makeInsight(metadata,url.searchParams.get('period'),url.searchParams.get('sheet'),url.searchParams.get('line')));
         }
         if(path.endsWith('/report')) {
           res.setHeader('Content-Type','text/html; charset=utf-8');
           res.setHeader('Content-Security-Policy',"frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
-          res.end(await getReport(client.report_key,{canSeeInsights:canViewReportInsights(user,member,assignments,clientId)}));return;
+          res.end(await getReport(client.report_key,{canSeeInsights:canViewReportInsights(user,member,assignments,clientId),canPropose:canProposeCorrection(user,member,assignments,clientId)&&!requestedRevision,clientView:user.role==='client',metadata,template:await templateForRevision(pool,client.report_key,revision),archiveRevision:requestedRevision?revision?.id:null}));return;
         }
         const name=url.searchParams.get('name'), file=downloads[name];
         if(!file) throw new HttpError(404,'File not found.');
-        res.setHeader('Content-Type',file[2]);res.setHeader('Content-Disposition',`attachment; filename="${name}"`);
-        res.end(await decryptAsset(file[0],file[1],unsealKey(client.report_key)));return;
+        let asset;if(user.role==='client'&&name.endsWith('.xlsx')){const period=Object.values(metadata.periods).find(p=>p.meta?.excel===name);if(!period)throw new HttpError(404,'File not found.');asset={bytes:await clientWorkbook(period),contentType:file[2]};}else asset=revision?await readRevisionAsset(pool,unsealKey(client.report_key),revision.id,name):{bytes:await decryptAsset(file[0],file[1],unsealKey(client.report_key)),contentType:file[2]};
+        res.setHeader('Content-Type',asset.contentType);res.setHeader('Content-Disposition',`attachment; filename="${name}"`);
+        res.end(asset.bytes);return;
       }
       throw new HttpError(404,'Not found.');
     } catch(error) {
